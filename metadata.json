@@ -1,0 +1,6 @@
+{
+  "name": "Dewada Green",
+  "description": "Interactive 3D residential plot masterplan and real-estate portal for Dewada Green, Khata Khatauni No. 00185, Gata No. 249, Madharmau Kala, Mohanlalganj, Lucknow.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,141 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ddangewar@gmail.com' ||
+        request.auth.token.email == 'babusamal446@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidPhone(val) {
+      return val is string && val.size() >= 6 && val.size() <= 24 && val.matches('^[+0-9\\-\\s]+$');
+    }
+
+    function isValidPlotNo(val) {
+      return val is string && val.size() >= 1 && val.size() <= 16 && val.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPlot(data) {
+      return data.keys().hasAll(['plotNo', 'status', 'ratePerSqFt', 'notes', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['plotNo', 'status', 'ratePerSqFt', 'notes', 'updatedAt', 'updatedBy']) &&
+        isValidPlotNo(data.plotNo) &&
+        data.status in ['available', 'booked', 'sold'] &&
+        data.ratePerSqFt is number && data.ratePerSqFt >= 0 && data.ratePerSqFt <= 1000000 &&
+        data.notes is string && data.notes.size() <= 500 &&
+        data.updatedAt is timestamp &&
+        data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['projectName', 'whatsappNumber', 'phoneNumber', 'defaultRatePerSqFt', 'updatedAt', 'updatedBy']) &&
+        data.keys().hasOnly(['projectName', 'whatsappNumber', 'phoneNumber', 'defaultRatePerSqFt', 'updatedAt', 'updatedBy']) &&
+        data.projectName is string && data.projectName.size() >= 2 && data.projectName.size() <= 120 &&
+        isValidPhone(data.whatsappNumber) &&
+        isValidPhone(data.phoneNumber) &&
+        data.defaultRatePerSqFt is number && data.defaultRatePerSqFt >= 0 && data.defaultRatePerSqFt <= 1000000 &&
+        data.updatedAt is timestamp &&
+        data.updatedBy is string && data.updatedBy.size() <= 128;
+    }
+
+    function isValidInquiry(data) {
+      return data.keys().hasAll(['name', 'phone', 'plotNo', 'preferredDate', 'message', 'language', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'phone', 'plotNo', 'preferredDate', 'message', 'language', 'createdAt']) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.phone is string && data.phone.size() >= 7 && data.phone.size() <= 24 && data.phone.matches('^[+0-9\\-\\s]+$') &&
+        isValidPlotNo(data.plotNo) &&
+        data.preferredDate is string && data.preferredDate.size() <= 40 &&
+        data.message is string && data.message.size() <= 800 &&
+        data.language in ['en', 'or'] &&
+        data.createdAt is timestamp;
+    }
+
+    // Connectivity smoke-test doc (no PII)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+    }
+
+    // Public live plot inventory; admin-only writes
+    match /plots/{plotId} {
+      allow get: if isValidId(plotId);
+      allow list: if resource.data.status in ['available', 'booked', 'sold'];
+      allow create: if isAdmin() &&
+        isValidId(plotId) &&
+        isValidPlot(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.token.email;
+      allow update: if isValidPlot(incoming()) &&
+        isAdmin() &&
+        isValidId(plotId) &&
+        incoming().plotNo == existing().plotNo &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.token.email &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'ratePerSqFt', 'notes', 'updatedAt', 'updatedBy']);
+      allow delete: if isAdmin() && isValidId(plotId);
+    }
+
+    // Global project settings (`main` document)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'main';
+      allow list: if false;
+      allow create: if isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'main' &&
+        isValidSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.token.email;
+      allow update: if isValidSettings(incoming()) &&
+        isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'main' &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedBy == request.auth.token.email &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['projectName', 'whatsappNumber', 'phoneNumber', 'defaultRatePerSqFt', 'updatedAt', 'updatedBy']);
+      allow delete: if false;
+    }
+
+    // Buyer inquiries: public write-only submission, admin-only read/list/delete
+    match /inquiries/{inquiryId} {
+      allow get: if isAdmin() && isValidId(inquiryId);
+      allow list: if isAdmin() && resource.data.createdAt is timestamp;
+      allow create: if isValidId(inquiryId) &&
+        isValidInquiry(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(inquiryId);
+    }
+
+    // Admin UID registry (read-only for self)
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
+      allow list, write: if false;
+    }
+  }
+}

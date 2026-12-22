@@ -1,0 +1,154 @@
+{
+  "entities": {
+    "PlotInventory": {
+      "title": "PlotInventory",
+      "description": "Live availability status, rate per sq.ft., and admin notes for a residential plot in Dewada Green.",
+      "type": "object",
+      "properties": {
+        "plotNo": {
+          "type": "string",
+          "description": "Plot identifier as printed on the layout schedule (e.g. 1, 14A, 25A, 33).",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "status": {
+          "type": "string",
+          "description": "Current live inventory status.",
+          "enum": ["available", "booked", "sold"]
+        },
+        "ratePerSqFt": {
+          "type": "number",
+          "description": "Live price per square foot in INR."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional public plot remarks managed by admin.",
+          "maxLength": 500
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last status or rate update."
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Verified email of the admin who updated the record.",
+          "maxLength": 128
+        }
+      },
+      "required": ["plotNo", "status", "ratePerSqFt", "notes", "updatedAt", "updatedBy"]
+    },
+    "ProjectSettings": {
+      "title": "ProjectSettings",
+      "description": "Global project contact and display settings controlled by the admin.",
+      "type": "object",
+      "properties": {
+        "projectName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "whatsappNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[+0-9\\-\\s]+$"
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 24,
+          "pattern": "^[+0-9\\-\\s]+$"
+        },
+        "defaultRatePerSqFt": {
+          "type": "number",
+          "description": "Default price per sq.ft. in INR used when a plot has no override."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        }
+      },
+      "required": ["projectName", "whatsappNumber", "phoneNumber", "defaultRatePerSqFt", "updatedAt", "updatedBy"]
+    },
+    "BuyerInquiry": {
+      "title": "BuyerInquiry",
+      "description": "Site-visit or callback request submitted by a prospective buyer. Write-only to the public; readable and deletable only by admin.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 24,
+          "pattern": "^[+0-9\\-\\s]+$"
+        },
+        "plotNo": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 16,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "preferredDate": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "language": {
+          "type": "string",
+          "enum": ["en", "or"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "phone", "plotNo", "preferredDate", "message", "language", "createdAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Optional UID-based admin allowlist record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "active": {
+          "type": "boolean"
+        }
+      },
+      "required": ["email", "active"]
+    }
+  },
+  "firestore": {
+    "/plots/{plotId}": {
+      "schema": { "$ref": "#/entities/PlotInventory" },
+      "description": "Publicly readable plot inventory; admin-only writes."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/ProjectSettings" },
+      "description": "Global project settings document (`main`); publicly readable, admin-only writes."
+    },
+    "/inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/BuyerInquiry" },
+      "description": "Buyer callback and site-visit leads; public write-only create, admin-only read/list/delete."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Server-managed admin UID registry."
+    }
+  }
+}
