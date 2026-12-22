@@ -268,7 +268,7 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
   const loadingStatus = useApiLoadingStatus();
   const t = TRANSLATIONS[lang];
 
-  const [currentZoom, setCurrentZoom] = useState<number>(17);
+  const [currentZoom, setCurrentZoom] = useState<number>(16);
 
   const circlesRef = useRef<google.maps.Circle[]>([]);
   const staticPolysRef = useRef<
@@ -289,6 +289,8 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
     onNearbyLoaded,
     onNearbyError,
     onNearbyLoading,
+    nearbyEmptyMsg: t.mapSection.nearbyEmpty,
+    nearbyErrorMsg: t.mapSection.nearbyError,
   });
   callbacksRef.current = {
     onSelectPlot,
@@ -297,6 +299,8 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
     onNearbyLoaded,
     onNearbyError,
     onNearbyLoading,
+    nearbyEmptyMsg: t.mapSection.nearbyEmpty,
+    nearbyErrorMsg: t.mapSection.nearbyError,
   };
 
   useEffect(() => {
@@ -462,25 +466,31 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
     };
   }, [map]);
 
+  const updateGeometryAt = useCallback(
+    (origin: LatLngPoint, rotationDeg: number, scale: number) => {
+      circlesRef.current.forEach((circle) => circle.setCenter(origin));
+      staticPolysRef.current.forEach(({ poly, polyFt }) => {
+        poly.setPaths(polygonFtToLatLng(polyFt, origin, rotationDeg, scale));
+      });
+      const polyMap = plotPolysRef.current;
+      PLOTS.forEach((plot) => {
+        const poly = polyMap[plot.plotNo];
+        if (poly) {
+          poly.setPaths(polygonFtToLatLng(plot.polygonFt, origin, rotationDeg, scale));
+        }
+      });
+    },
+    []
+  );
+
   // Smoothly update rings, roads, park, house, and plot polygons in-place when placement changes
   useEffect(() => {
-    const origin: LatLngPoint = { lat: placement.lat, lng: placement.lng };
-    circlesRef.current.forEach((circle) => circle.setCenter(origin));
-    staticPolysRef.current.forEach(({ poly, polyFt }) => {
-      poly.setPaths(
-        polygonFtToLatLng(polyFt, origin, placement.rotationDeg, placement.scale)
-      );
-    });
-    const polyMap = plotPolysRef.current;
-    PLOTS.forEach((plot) => {
-      const poly = polyMap[plot.plotNo];
-      if (poly) {
-        poly.setPaths(
-          polygonFtToLatLng(plot.polygonFt, origin, placement.rotationDeg, placement.scale)
-        );
-      }
-    });
-  }, [placement.lat, placement.lng, placement.rotationDeg, placement.scale]);
+    updateGeometryAt(
+      { lat: placement.lat, lng: placement.lng },
+      placement.rotationDeg,
+      placement.scale
+    );
+  }, [placement.lat, placement.lng, placement.rotationDeg, placement.scale, updateGeometryAt]);
 
   useEffect(() => {
     const polyMap = plotPolysRef.current;
@@ -605,7 +615,7 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
           });
         callbacksRef.current.onNearbyLoaded(parsed);
         if (parsed.length === 0) {
-          callbacksRef.current.onNearbyError(t.mapSection.nearbyEmpty);
+          callbacksRef.current.onNearbyError(callbacksRef.current.nearbyEmptyMsg);
         }
       })
       .catch((err: unknown) => {
@@ -619,14 +629,14 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
         ) {
           window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
         }
-        callbacksRef.current.onNearbyError(t.mapSection.nearbyError);
+        callbacksRef.current.onNearbyError(callbacksRef.current.nearbyErrorMsg);
       })
       .finally(() => {
         if (requestId === nearbyRequestIdRef.current) {
           callbacksRef.current.onNearbyLoading(false);
         }
       });
-  }, [placesLib, loadingStatus, lang, searchLatKey, searchLngKey, t.mapSection]);
+  }, [placesLib, loadingStatus, lang, searchLatKey, searchLngKey]);
 
   const origin = useMemo(
     () => ({ lat: placement.lat, lng: placement.lng }),
@@ -655,7 +665,17 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
     });
   }, [origin, placement.rotationDeg, placement.scale]);
 
+  // Update polygons/circles imperatively during drag so React never fights AdvancedMarker's drag position
   const handleAnchorDrag = useCallback(
+    (e: google.maps.MapMouseEvent) => {
+      if (!e.latLng) return;
+      const p = placementRef.current;
+      updateGeometryAt({ lat: e.latLng.lat(), lng: e.latLng.lng() }, p.rotationDeg, p.scale);
+    },
+    [updateGeometryAt]
+  );
+
+  const handleAnchorDragEnd = useCallback(
     (e: google.maps.MapMouseEvent) => {
       if (!e.latLng) return;
       onPlacementDrag({ lat: e.latLng.lat(), lng: e.latLng.lng() });
@@ -671,7 +691,7 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
         zIndex={alignOpen ? 75 : 55}
         draggable={alignOpen}
         onDrag={alignOpen ? handleAnchorDrag : undefined}
-        onDragEnd={alignOpen ? handleAnchorDrag : undefined}
+        onDragEnd={alignOpen ? handleAnchorDragEnd : undefined}
       >
         <div
           className={`px-2.5 py-1 rounded-md shadow-xl flex items-center gap-1.5 whitespace-nowrap transition-colors ${
@@ -755,6 +775,36 @@ const DewadaMapOverlayController: React.FC<InnerSceneProps> = ({
   );
 };
 
+const MapsLoadStatusGuard: React.FC<{
+  mapsLinkUrl: string;
+  openMapsLabel: string;
+  fallbackTitle: string;
+  fallbackDesc: string;
+}> = ({ mapsLinkUrl, openMapsLabel, fallbackTitle, fallbackDesc }) => {
+  const status = useApiLoadingStatus();
+  if (status !== APILoadingStatus.FAILED && status !== APILoadingStatus.AUTH_FAILURE) {
+    return null;
+  }
+  return (
+    <div className="absolute inset-0 z-30 flex items-center justify-center bg-[#060d1b]/95 text-slate-100 p-6 text-center">
+      <div className="max-w-md space-y-3 border border-amber-500/40 bg-amber-950/30 rounded-xl p-5 shadow-2xl">
+        <Satellite className="w-7 h-7 text-amber-400 mx-auto" />
+        <div className="font-display font-bold text-base">{fallbackTitle}</div>
+        <p className="text-xs text-slate-300 leading-relaxed">{fallbackDesc}</p>
+        <a
+          href={mapsLinkUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold"
+        >
+          {openMapsLabel}
+          <ExternalLink className="w-3.5 h-3.5" />
+        </a>
+      </div>
+    </div>
+  );
+};
+
 const MapActionBridge: React.FC<{
   center: LatLngPoint;
   fit700Nonce: number;
@@ -806,7 +856,7 @@ export const SurroundingGoogleMap700m: React.FC<SurroundingGoogleMap700mProps> =
   }, [savedPlacement]);
 
   const [mapStyle, setMapStyle] = useState<MapStyleMode>('hybrid');
-  const [tiltEnabled, setTiltEnabled] = useState(true);
+  const [tiltEnabled, setTiltEnabled] = useState(false);
   const [fit700Nonce, setFit700Nonce] = useState(0);
   const [fitSiteNonce, setFitSiteNonce] = useState(0);
   const [focusCustom, setFocusCustom] = useState<{
@@ -956,8 +1006,8 @@ export const SurroundingGoogleMap700m: React.FC<SurroundingGoogleMap700mProps> =
           mapId="DEMO_MAP_ID"
           internalUsageAttributionIds={ATTRIBUTION_IDS}
           defaultCenter={activeOrigin}
-          defaultZoom={17}
-          defaultTilt={45}
+          defaultZoom={16}
+          defaultTilt={0}
           mapTypeId={mapStyle}
           gestureHandling="greedy"
           disableDefaultUI={true}
@@ -991,6 +1041,12 @@ export const SurroundingGoogleMap700m: React.FC<SurroundingGoogleMap700mProps> =
             fit700Nonce={fit700Nonce}
             fitSiteNonce={fitSiteNonce}
             focusCustom={focusCustom}
+          />
+          <MapsLoadStatusGuard
+            mapsLinkUrl={mapsLinkUrl}
+            openMapsLabel={t.location.openMapsBtn}
+            fallbackTitle={t.mapSection.mapsKeyMissingTitle}
+            fallbackDesc={t.mapSection.nearbyError}
           />
         </GoogleMap>
       </APIProvider>
@@ -1042,14 +1098,13 @@ export const SurroundingGoogleMap700m: React.FC<SurroundingGoogleMap700mProps> =
           <button
             type="button"
             onClick={() => {
-              setAlignOpen((prev) => {
-                const next = !prev;
-                if (next) {
-                  setDirectoryOpen(false);
-                  setFitSiteNonce((n) => n + 1);
-                }
-                return next;
-              });
+              const next = !alignOpen;
+              setAlignOpen(next);
+              if (next) {
+                setDirectoryOpen(false);
+                setTiltEnabled(false);
+                setFitSiteNonce((n) => n + 1);
+              }
             }}
             className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold shadow-lg flex items-center gap-1 cursor-pointer whitespace-nowrap ${
               alignOpen
@@ -1075,11 +1130,9 @@ export const SurroundingGoogleMap700m: React.FC<SurroundingGoogleMap700mProps> =
           <button
             type="button"
             onClick={() => {
-              setDirectoryOpen((prev) => {
-                const next = !prev;
-                if (next) setAlignOpen(false);
-                return next;
-              });
+              const next = !directoryOpen;
+              setDirectoryOpen(next);
+              if (next) setAlignOpen(false);
             }}
             className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold shadow-lg flex items-center gap-1 cursor-pointer whitespace-nowrap ${
               directoryOpen
@@ -1402,7 +1455,10 @@ export const SurroundingGoogleMap700m: React.FC<SurroundingGoogleMap700mProps> =
               : 'bg-white/95 border-slate-300 text-slate-900'
           }`}
           style={{
-            left: Math.min(Math.max(12, hoverInfo.x + 14), 680),
+            left: Math.min(
+              Math.max(12, hoverInfo.x + 14),
+              Math.max(12, (containerRef.current?.clientWidth ?? 700) - 180)
+            ),
             top: Math.max(12, hoverInfo.y - 54),
           }}
         >
